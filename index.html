@@ -187,18 +187,18 @@ function showLogin(msg){admin=false;ME=null;setBar(false);$('nav').innerHTML='';
  $('go').onclick=go;$('lp').onkeydown=e=>{if(e.key=='Enter')go()}}
 async function logout(){try{if(CH)SB.removeChannel(CH)}catch(e){}CH=null;await SB.auth.signOut();showLogin()}
 async function loadAll(){
- const q=[SB.from('settings').select('data').eq('id',1).maybeSingle(),SB.from('meals').select('*').order('id'),SB.from('employees').select('*').order('id'),SB.from('schedules').select('employee_id,ym,codes')];
+ const q=[SB.from('settings').select('data').eq('id',1).maybeSingle(),SB.from('meals').select('*').order('id'),SB.from('employees').select('id,name,meal_id,req').order('id'),SB.from('schedules').select('employee_id,ym,codes'),SB.from('employee_pay').select('employee_id,salary')];
  if(admin)q.push(SB.from('profiles').select('employee_id,username,role'));
  const r=await Promise.all(q);for(const x of r)if(x.error)throw x.error;
  Object.assign(S,r[0].data?r[0].data.data:{});
  S.meals.length=0;r[1].data.forEach(x=>{const m={id:x.id,n:x.name,off:x.off||0};if(x.pattern)m.p=x.pattern=='صصللسس'?CYD:x.pattern;if(x.fx){m.fx=1;m.rest=x.rest}if(x.req)m.r=x.req;if(x.cnt!=null)m.c=x.cnt;S.meals.push(m)});
  const mi=id=>S.meals.findIndex(m=>m.id==id);
- S.emps.length=0;LAST={e:{},s:{}};
- r[2].data.forEach(x=>{const e={id:x.id,name:x.name,m:mi(x.meal_id),sal:+x.salary||0,s:{}};if(x.req)e.r=x.req;S.emps.push(e);
-  LAST.e[x.id]=JSON.stringify({name:x.name,meal_id:x.meal_id,salary:+x.salary||0,req:x.req||null})});
+ S.emps.length=0;LAST={e:{},s:{},p:{}};const pay={};r[4].data.forEach(x=>pay[x.employee_id]=+x.salary||0);
+ r[2].data.forEach(x=>{const e={id:x.id,name:x.name,m:mi(x.meal_id),sal:pay[x.id]||0,s:{}};if(x.req)e.r=x.req;S.emps.push(e);
+  LAST.p[x.id]=e.sal;LAST.e[x.id]=JSON.stringify({name:x.name,meal_id:x.meal_id,req:x.req||null})});
  const by={};S.emps.forEach(e=>by[e.id]=e);
  r[3].data.forEach(x=>{if(by[x.employee_id]){by[x.employee_id].s[x.ym]=x.codes;LAST.s[x.employee_id+'|'+x.ym]=x.codes}});
- ACC={};if(admin&&r[4])r[4].data.forEach(p=>{if(p.employee_id)ACC[p.employee_id]=p.username})}
+ ACC={};if(admin&&r[5])r[5].data.forEach(p=>{if(p.employee_id)ACC[p.employee_id]=p.username})}
 async function start(){try{
  const{data:{user}}=await SB.auth.getUser();if(!user){showLogin();return}
  const{data:pf}=await SB.from('profiles').select('role,username,employee_id').eq('id',user.id).maybeSingle();
@@ -219,9 +219,10 @@ async function pub(){if(!admin||!SB)return;$('sv').textContent='جارٍ الح�
   const have=new Set(S.emps.filter(e=>e.id).map(e=>e.id));
   for(const id of Object.keys(LAST.e)){if(!have.has(+id)){try{await call({action:'delete',employee_id:+id})}catch(x){}
    r=await SB.from('employees').delete().eq('id',+id);if(r.error)throw r.error;delete LAST.e[id]}}
-  for(const e of S.emps){const row={name:e.name,meal_id:(S.meals[e.m]||{}).id||null,salary:e.sal||0,req:e.r||null},js=JSON.stringify(row);
+  for(const e of S.emps){const row={name:e.name,meal_id:(S.meals[e.m]||{}).id||null,req:e.r||null},js=JSON.stringify(row);
    if(e.id){if(LAST.e[e.id]!==js){r=await SB.from('employees').upsert({id:e.id,...row});if(r.error)throw r.error;LAST.e[e.id]=js}}
    else{r=await SB.from('employees').insert(row).select('id').single();if(r.error)throw r.error;e.id=r.data.id;LAST.e[e.id]=js}
+   if(LAST.p[e.id]!==(e.sal||0)){r=await SB.from('employee_pay').upsert({employee_id:e.id,salary:e.sal||0});if(r.error)throw r.error;LAST.p[e.id]=e.sal||0}
    for(const k in e.s){if(LAST.s[e.id+'|'+k]!==e.s[k]){r=await SB.from('schedules').upsert({employee_id:e.id,ym:k,codes:e.s[k]},{onConflict:'employee_id,ym'});if(r.error)throw r.error;LAST.s[e.id+'|'+k]=e.s[k]}}}
   quiet=Date.now()+3000;$('sv').textContent='✓ محفوظ';setTimeout(()=>{if($('sv').textContent=='✓ محفوظ')$('sv').textContent=''},2000)
  }catch(e){$('sv').textContent='';toast('تعذّر الحفظ: '+(e.message||e))}}
@@ -252,6 +253,7 @@ document.addEventListener('change',async e=>{if(!e.target.id||e.target.id!='bkf'
 const _vSt2=vSt;vSt=()=>{let h=_vSt2();
  const card='<div class="card"><b>كلمة المرور</b><div class="f"><input id="np" type="password" placeholder="كلمة مرور جديدة" dir="ltr"><button class="p" data-pw="1">تغيير</button></div></div>'+(admin?'<div class="card"><b>النسخ الاحتياطي</b><p class="mu">احفظ نسخة دورياً (مثلاً نهاية كل شهر). الاستعادة تستبدل الموظفين والجداول الحالية.</p><div class="f"><button class="p" data-bk="exp">تنزيل نسخة احتياطية</button><button data-bk="imp">استعادة من ملف</button><input type="file" id="bkf" accept=".json" hidden></div></div>':'');
  return h.replace(/<div class="card"><b>حساب المدير<\/b>.*?<\/div><\/div>/s,card)};
+const _vSum=vSum;vSum=()=>{if(admin||!ME)return _vSum();const all=S.emps.slice();S.emps.splice(0,S.emps.length,...all.filter(e=>e.id==ME.employee_id));try{return _vSum()}finally{S.emps.splice(0,S.emps.length,...all)}};
 boot();
 async function boot(){$('lb').onclick=logout;
  if(!SB){setBar(false);$('nav').innerHTML='';$('root').innerHTML='<div class="card">'+(SUPABASE_URL.includes('PASTE')?'هذه نسخة غير مربوطة (الرابط والمفتاح غير موضوعين). استخدم الملف dawam.html.':'تعذّر تحميل مكتبة Supabase. تأكد من الإنترنت أو افتح التطبيق من رابط GitHub Pages بدل فتح الملف مباشرة.')+'</div>';return}
